@@ -1,7 +1,12 @@
 name: CI/CD · Calculadora Cambio
 
-# Se ejecuta en cada push y Pull Request hacia los 3 ambientes (qa, staging, main)
-# y también se puede disparar manualmente desde la pestaña "Actions" (workflow_dispatch).
+# Se ejecuta en:
+# - push a qa, staging y main (CI + deploy del ambiente + Auto-PR de promoción)
+# - pull_request hacia qa (CI + Preview + comentario en PR para ramas feat/*/fix/*)
+#   Nota: no escuchamos pull_request sobre staging/main porque esos PRs los crea
+#   github-actions[bot] automáticamente después de pasar CI en qa/staging, evitando
+#   deploys duplicados y el aviso "awaiting approval" en repos públicos.
+# - workflow_dispatch (ejecución manual desde la pestaña Actions)
 on:
   push:
     branches:
@@ -10,8 +15,6 @@ on:
       - qa
   pull_request:
     branches:
-      - main
-      - staging
       - qa
   workflow_dispatch:
 
@@ -41,10 +44,10 @@ jobs:
 
     steps:
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -68,17 +71,15 @@ jobs:
   # 2) CD Preview — Deploy automático para QA, Staging y Pull Requests
   # ============================================================================
   deploy-preview:
-    name: >-
-      Deploy ${{
-        github.ref == 'refs/heads/staging' && 'Staging' ||
-        (github.ref == 'refs/heads/qa' && 'QA' || 'Preview (PR)')
-      }}
+    name: Deploy Preview (QA · Staging · PR)
     needs: ci
     if: >-
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/qa' || github.ref == 'refs/heads/staging')) ||
       (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
     environment:
       name: >-
         ${{
@@ -101,10 +102,10 @@ jobs:
           fi
 
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -142,7 +143,7 @@ jobs:
 
       - name: Comentar URL de Preview en el Pull Request
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const marker = '<!-- vercel-preview-comment -->';
@@ -181,6 +182,107 @@ jobs:
             }
 
   # ============================================================================
+  # 2b) Auto-PR de promoción — Crea o actualiza el PR acumulativo:
+  #     - push en qa      -> PR qa -> staging
+  #     - push en staging -> PR staging -> main
+  # ============================================================================
+  auto-promote-pr:
+    name: Auto-PR (Promoción de ambiente)
+    needs: [ci, deploy-preview]
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/qa' || github.ref == 'refs/heads/staging')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Crear o actualizar Pull Request de promoción
+        uses: actions/github-script@v9
+        env:
+          PREVIEW_URL: ${{ needs.deploy-preview.outputs.url }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const previewUrl = process.env.PREVIEW_URL || 'No disponible';
+            const isQa = context.ref === 'refs/heads/qa';
+
+            const headBranch = isQa ? 'qa' : 'staging';
+            const baseBranch = isQa ? 'staging' : 'main';
+            const sourceLabel = isQa ? 'QA' : 'Staging';
+            const targetLabel = isQa ? 'Staging' : 'Production';
+            const title = `chore(release): promote ${sourceLabel} to ${targetLabel}`;
+
+            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
+              owner,
+              repo,
+              basehead: `${baseBranch}...${headBranch}`,
+            });
+
+            if (comparison.ahead_by === 0) {
+              core.info(`La rama ${headBranch} no tiene commits nuevos respecto a ${baseBranch}. No se crea PR.`);
+              return;
+            }
+
+            const commitLines = comparison.commits.map((c) => {
+              const firstLine = (c.commit.message || '').split('\n')[0];
+              return `- \`${c.sha.slice(0, 7)}\` ${firstLine}`;
+            });
+
+            const body = [
+              `## Promoción de \`${headBranch}\` → \`${baseBranch}\``,
+              '',
+              `Este Pull Request se crea y actualiza automáticamente cada vez que entran cambios nuevos a \`${headBranch}\` (después de pasar CI y desplegarse en ${sourceLabel}).`,
+              '',
+              `> **Merge manual:** revisá los cambios en ${sourceLabel} y mergeá este PR manualmente cuando quieras promover a \`${baseBranch}\`. Si mientras tanto sumás más cambios a \`${headBranch}\`, este mismo PR se actualiza solo.`,
+              '',
+              `### Último deploy verificado en ${sourceLabel}`,
+              `- **URL ${sourceLabel}:** ${previewUrl}`,
+              `- **Commits incluidos (${comparison.ahead_by}):**`,
+              ...commitLines,
+            ].join('\n');
+
+            const { data: openPrs } = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: 'open',
+              head: `${owner}:${headBranch}`,
+              base: baseBranch,
+            });
+
+            let prUrl;
+            let action;
+
+            if (openPrs.length > 0) {
+              const existing = openPrs[0];
+              const { data: updated } = await github.rest.pulls.update({
+                owner,
+                repo,
+                pull_number: existing.number,
+                body,
+              });
+              prUrl = updated.html_url;
+              action = `actualizado (#${updated.number})`;
+            } else {
+              const { data: created } = await github.rest.pulls.create({
+                owner,
+                repo,
+                title,
+                head: headBranch,
+                base: baseBranch,
+                body,
+              });
+              prUrl = created.html_url;
+              action = `creado (#${created.number})`;
+            }
+
+            await core.summary
+              .addHeading(`Auto-PR ${sourceLabel} → ${targetLabel}`, 3)
+              .addRaw(`Pull Request **${action}**: ${prUrl}\n`)
+              .write();
+
+  # ============================================================================
   # 3) CD Production — Deploy a producción SOLO desde main tras pasar CI
   # ============================================================================
   deploy-production:
@@ -208,10 +310,10 @@ jobs:
           fi
 
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
