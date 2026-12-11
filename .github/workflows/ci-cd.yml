@@ -75,6 +75,8 @@ jobs:
       (github.event_name == 'push' && (github.ref == 'refs/heads/qa' || github.ref == 'refs/heads/staging')) ||
       (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
     environment:
       name: >-
         ${{
@@ -175,6 +177,96 @@ jobs:
                 body,
               });
             }
+
+  # ============================================================================
+  # 2b) Auto-PR QA -> Staging — Crea o actualiza el PR acumulativo hacia staging
+  # ============================================================================
+  promote-qa-to-staging:
+    name: Auto-PR (QA → Staging)
+    needs: [ci, deploy-preview]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/qa'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Crear o actualizar Pull Request de qa → staging
+        uses: actions/github-script@v9
+        env:
+          QA_URL: ${{ needs.deploy-preview.outputs.url }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const qaUrl = process.env.QA_URL || 'No disponible';
+
+            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
+              owner,
+              repo,
+              basehead: 'staging...qa',
+            });
+
+            if (comparison.ahead_by === 0) {
+              core.info('La rama qa no tiene commits nuevos respecto a staging. No se crea PR.');
+              return;
+            }
+
+            const commitLines = comparison.commits.map((c) => {
+              const firstLine = (c.commit.message || '').split('\n')[0];
+              return `- \`${c.sha.slice(0, 7)}\` ${firstLine}`;
+            });
+
+            const body = [
+              '## Promoción de `qa` → `staging`',
+              '',
+              'Este Pull Request se crea y actualiza automáticamente cada vez que entran cambios nuevos a `qa` (después de pasar CI y desplegarse en QA).',
+              '',
+              '> **Merge manual:** revisá los cambios en QA y mergeá este PR manualmente cuando quieras promover a `staging`. Si mientras tanto sumás más cambios a `qa`, este mismo PR se actualiza solo.',
+              '',
+              `### Último deploy verificado en QA`,
+              `- **URL QA:** ${qaUrl}`,
+              `- **Commits incluidos (${comparison.ahead_by}):**`,
+              ...commitLines,
+            ].join('\n');
+
+            const { data: openPrs } = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: 'open',
+              head: `${owner}:qa`,
+              base: 'staging',
+            });
+
+            let prUrl;
+            let action;
+
+            if (openPrs.length > 0) {
+              const existing = openPrs[0];
+              const { data: updated } = await github.rest.pulls.update({
+                owner,
+                repo,
+                pull_number: existing.number,
+                body,
+              });
+              prUrl = updated.html_url;
+              action = `actualizado (#${updated.number})`;
+            } else {
+              const { data: created } = await github.rest.pulls.create({
+                owner,
+                repo,
+                title: 'chore(release): promote QA to Staging',
+                head: 'qa',
+                base: 'staging',
+                body,
+              });
+              prUrl = created.html_url;
+              action = `creado (#${created.number})`;
+            }
+
+            await core.summary
+              .addHeading('Auto-PR QA → Staging', 3)
+              .addRaw(`Pull Request **${action}**: ${prUrl}\n`)
+              .write();
 
   # ============================================================================
   # 3) CD Production — Deploy a producción SOLO desde main tras pasar CI

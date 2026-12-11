@@ -28,7 +28,7 @@ El repositorio usa 3 ambientes gestionados por GitHub Actions en [`.github/workf
 | Rama | Ambiente | Qué hace el pipeline |
 | --- | --- | --- |
 | `feat/*` / Pull Request | `preview` | Corre CI (`typecheck`, `lint`, `test`, `build`), despliega Preview en Vercel y comenta la URL en el PR |
-| `qa` | `qa` | Corre CI y despliega Preview de QA en Vercel |
+| `qa` | `qa` | Corre CI, despliega Preview de QA en Vercel y **crea o actualiza automáticamente un PR `qa → staging`** (de merge manual) |
 | `staging` | `staging` | Corre CI y despliega Preview de Staging/Pre-Prod en Vercel |
 | `main` | `production` | Corre CI y, solo si todo pasa, despliega a Producción en Vercel |
 
