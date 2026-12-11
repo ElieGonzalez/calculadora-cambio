@@ -1,7 +1,12 @@
 name: CI/CD · Calculadora Cambio
 
-# Se ejecuta en cada push y Pull Request hacia los 3 ambientes (qa, staging, main)
-# y también se puede disparar manualmente desde la pestaña "Actions" (workflow_dispatch).
+# Se ejecuta en:
+# - push a qa, staging y main (CI + deploy del ambiente + Auto-PR de promoción)
+# - pull_request hacia qa (CI + Preview + comentario en PR para ramas feat/*/fix/*)
+#   Nota: no escuchamos pull_request sobre staging/main porque esos PRs los crea
+#   github-actions[bot] automáticamente después de pasar CI en qa/staging, evitando
+#   deploys duplicados y el aviso "awaiting approval" en repos públicos.
+# - workflow_dispatch (ejecución manual desde la pestaña Actions)
 on:
   push:
     branches:
@@ -10,8 +15,6 @@ on:
       - qa
   pull_request:
     branches:
-      - main
-      - staging
       - qa
   workflow_dispatch:
 
@@ -179,35 +182,46 @@ jobs:
             }
 
   # ============================================================================
-  # 2b) Auto-PR QA -> Staging — Crea o actualiza el PR acumulativo hacia staging
+  # 2b) Auto-PR de promoción — Crea o actualiza el PR acumulativo:
+  #     - push en qa      -> PR qa -> staging
+  #     - push en staging -> PR staging -> main
   # ============================================================================
-  promote-qa-to-staging:
-    name: Auto-PR (QA → Staging)
+  auto-promote-pr:
+    name: Auto-PR (Promoción de ambiente)
     needs: [ci, deploy-preview]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/qa'
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/qa' || github.ref == 'refs/heads/staging')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
 
     steps:
-      - name: Crear o actualizar Pull Request de qa → staging
+      - name: Crear o actualizar Pull Request de promoción
         uses: actions/github-script@v9
         env:
-          QA_URL: ${{ needs.deploy-preview.outputs.url }}
+          PREVIEW_URL: ${{ needs.deploy-preview.outputs.url }}
         with:
           script: |
             const { owner, repo } = context.repo;
-            const qaUrl = process.env.QA_URL || 'No disponible';
+            const previewUrl = process.env.PREVIEW_URL || 'No disponible';
+            const isQa = context.ref === 'refs/heads/qa';
+
+            const headBranch = isQa ? 'qa' : 'staging';
+            const baseBranch = isQa ? 'staging' : 'main';
+            const sourceLabel = isQa ? 'QA' : 'Staging';
+            const targetLabel = isQa ? 'Staging' : 'Production';
+            const title = `chore(release): promote ${sourceLabel} to ${targetLabel}`;
 
             const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
               owner,
               repo,
-              basehead: 'staging...qa',
+              basehead: `${baseBranch}...${headBranch}`,
             });
 
             if (comparison.ahead_by === 0) {
-              core.info('La rama qa no tiene commits nuevos respecto a staging. No se crea PR.');
+              core.info(`La rama ${headBranch} no tiene commits nuevos respecto a ${baseBranch}. No se crea PR.`);
               return;
             }
 
@@ -217,14 +231,14 @@ jobs:
             });
 
             const body = [
-              '## Promoción de `qa` → `staging`',
+              `## Promoción de \`${headBranch}\` → \`${baseBranch}\``,
               '',
-              'Este Pull Request se crea y actualiza automáticamente cada vez que entran cambios nuevos a `qa` (después de pasar CI y desplegarse en QA).',
+              `Este Pull Request se crea y actualiza automáticamente cada vez que entran cambios nuevos a \`${headBranch}\` (después de pasar CI y desplegarse en ${sourceLabel}).`,
               '',
-              '> **Merge manual:** revisá los cambios en QA y mergeá este PR manualmente cuando quieras promover a `staging`. Si mientras tanto sumás más cambios a `qa`, este mismo PR se actualiza solo.',
+              `> **Merge manual:** revisá los cambios en ${sourceLabel} y mergeá este PR manualmente cuando quieras promover a \`${baseBranch}\`. Si mientras tanto sumás más cambios a \`${headBranch}\`, este mismo PR se actualiza solo.`,
               '',
-              `### Último deploy verificado en QA`,
-              `- **URL QA:** ${qaUrl}`,
+              `### Último deploy verificado en ${sourceLabel}`,
+              `- **URL ${sourceLabel}:** ${previewUrl}`,
               `- **Commits incluidos (${comparison.ahead_by}):**`,
               ...commitLines,
             ].join('\n');
@@ -233,8 +247,8 @@ jobs:
               owner,
               repo,
               state: 'open',
-              head: `${owner}:qa`,
-              base: 'staging',
+              head: `${owner}:${headBranch}`,
+              base: baseBranch,
             });
 
             let prUrl;
@@ -254,9 +268,9 @@ jobs:
               const { data: created } = await github.rest.pulls.create({
                 owner,
                 repo,
-                title: 'chore(release): promote QA to Staging',
-                head: 'qa',
-                base: 'staging',
+                title,
+                head: headBranch,
+                base: baseBranch,
                 body,
               });
               prUrl = created.html_url;
@@ -264,7 +278,7 @@ jobs:
             }
 
             await core.summary
-              .addHeading('Auto-PR QA → Staging', 3)
+              .addHeading(`Auto-PR ${sourceLabel} → ${targetLabel}`, 3)
               .addRaw(`Pull Request **${action}**: ${prUrl}\n`)
               .write();
 
