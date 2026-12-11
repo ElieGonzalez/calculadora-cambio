@@ -41,10 +41,10 @@ jobs:
 
     steps:
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -68,11 +68,7 @@ jobs:
   # 2) CD Preview — Deploy automático para QA, Staging y Pull Requests
   # ============================================================================
   deploy-preview:
-    name: >-
-      Deploy ${{
-        github.ref == 'refs/heads/staging' && 'Staging' ||
-        (github.ref == 'refs/heads/qa' && 'QA' || 'Preview (PR)')
-      }}
+    name: Deploy Preview (QA · Staging · PR)
     needs: ci
     if: >-
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
@@ -101,10 +97,10 @@ jobs:
           fi
 
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -142,7 +138,7 @@ jobs:
 
       - name: Comentar URL de Preview en el Pull Request
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const marker = '<!-- vercel-preview-comment -->';
@@ -208,10 +204,10 @@ jobs:
           fi
 
       - name: Checkout del código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configurar Node.js ${{ env.NODE_VERSION }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
