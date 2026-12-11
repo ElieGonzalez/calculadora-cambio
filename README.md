@@ -5,6 +5,7 @@ Aplicación web mobile-first (e instalable como PWA en el celular) para calcular
 - **Producción:** https://calcucambio.vercel.app
 - **Staging:** https://calcucambio-stag.vercel.app
 - **QA:** https://calcucambio-qa.vercel.app
+- **Guía de uso y pruebas:** [GUIA_USO.md](./GUIA_USO.md)
 - **Especificación y hoja de ruta:** [PRODUCT_SPEC.md](./PRODUCT_SPEC.md)
 
 ## Desarrollo local
