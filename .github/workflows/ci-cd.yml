@@ -33,6 +33,9 @@ permissions:
 env:
   NODE_VERSION: "24"
   VERCEL_CLI_VERSION: "69.0.0"
+  QA_ALIAS: "calcucambio-qa.vercel.app"
+  STAGING_ALIAS: "calcucambio-stag.vercel.app"
+  PROD_URL: "https://calcucambio.vercel.app"
 
 jobs:
   # ============================================================================
@@ -126,7 +129,17 @@ jobs:
         id: deploy
         run: |
           DEPLOY_URL=$(vercel deploy --prebuilt)
-          echo "url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
+          echo "deploy_url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ github.ref }}" = "refs/heads/qa" ]; then
+            vercel alias set "${DEPLOY_URL}" "${QA_ALIAS}"
+            echo "url=https://${QA_ALIAS}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.ref }}" = "refs/heads/staging" ]; then
+            vercel alias set "${DEPLOY_URL}" "${STAGING_ALIAS}"
+            echo "url=https://${STAGING_ALIAS}" >> "$GITHUB_OUTPUT"
+          else
+            echo "url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Resumen del deploy
         run: |
@@ -138,7 +151,8 @@ jobs:
             echo "| **Ambiente** | \`${{ github.ref == 'refs/heads/staging' && 'staging' || (github.ref == 'refs/heads/qa' && 'qa' || 'preview') }}\` |"
             echo "| **Rama / Ref** | \`${{ github.ref_name }}\` |"
             echo "| **Commit** | \`${GITHUB_SHA::7}\` |"
-            echo "| **URL** | ${{ steps.deploy.outputs.url }} |"
+            echo "| **URL principal** | ${{ steps.deploy.outputs.url }} |"
+            echo "| **Deploy inmutable** | ${{ steps.deploy.outputs.deploy_url }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comentar URL de Preview en el Pull Request
@@ -334,7 +348,8 @@ jobs:
         id: deploy
         run: |
           DEPLOY_URL=$(vercel deploy --prebuilt --prod)
-          echo "url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
+          echo "deploy_url=${DEPLOY_URL}" >> "$GITHUB_OUTPUT"
+          echo "url=${PROD_URL}" >> "$GITHUB_OUTPUT"
 
       - name: Resumen del deploy a producción
         run: |
@@ -346,6 +361,6 @@ jobs:
             echo "| **Ambiente** | \`production\` |"
             echo "| **Rama** | \`main\` |"
             echo "| **Commit** | \`${GITHUB_SHA::7}\` |"
-            echo "| **Deploy URL** | ${{ steps.deploy.outputs.url }} |"
-            echo "| **Alias Producción** | https://calculadora-cambio-rho.vercel.app |"
+            echo "| **URL Producción** | ${{ steps.deploy.outputs.url }} |"
+            echo "| **Deploy inmutable** | ${{ steps.deploy.outputs.deploy_url }} |"
           } >> "$GITHUB_STEP_SUMMARY"
