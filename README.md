@@ -2,7 +2,9 @@
 
 Aplicación web mobile-first (e instalable como PWA en el celular) para calcular conversiones entre pesos argentinos (**ARS**), **USDT** y bolívares venezolanos (**Bs.**) con cotizaciones manuales editables.
 
-- **Producción:** https://calculadora-cambio-rho.vercel.app
+- **Producción:** https://calcucambio.vercel.app
+- **Staging:** https://calcucambio-stag.vercel.app
+- **QA:** https://calcucambio-qa.vercel.app
 - **Especificación y hoja de ruta:** [PRODUCT_SPEC.md](./PRODUCT_SPEC.md)
 
 ## Desarrollo local
@@ -27,10 +29,10 @@ El repositorio usa 3 ambientes gestionados por GitHub Actions en [`.github/workf
 
 | Rama | Ambiente | Qué hace el pipeline |
 | --- | --- | --- |
-| `feat/*` → PR a `qa` | `preview` | Corre CI (`typecheck`, `lint`, `test`, `build`), despliega Preview en Vercel y comenta la URL en el PR |
-| `qa` | `qa` | Corre CI, despliega Preview de QA en Vercel y **crea o actualiza automáticamente el PR `qa → staging`** (merge manual) |
-| `staging` | `staging` | Corre CI, despliega Preview de Staging en Vercel y **crea o actualiza automáticamente el PR `staging → main`** (merge manual) |
-| `main` | `production` | Corre CI y, solo si todo pasa, despliega a Producción en Vercel |
+| `feat/*` → PR a `qa` | `preview` | Corre CI (`typecheck`, `lint`, `test`, `build`), despliega Preview único en Vercel y comenta la URL en el PR |
+| `qa` | `qa` | Corre CI, actualiza https://calcucambio-qa.vercel.app y **crea/actualiza el PR `qa → staging`** (merge manual) |
+| `staging` | `staging` | Corre CI, actualiza https://calcucambio-stag.vercel.app y **crea/actualiza el PR `staging → main`** (merge manual) |
+| `main` | `production` | Corre CI y, solo si todo pasa, actualiza https://calcucambio.vercel.app |
 
 ### Secrets requeridos en GitHub
 
